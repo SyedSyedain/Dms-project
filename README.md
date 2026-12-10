@@ -68,15 +68,28 @@ Each vertex is white (unvisited), grey (on the current path) or black (finished)
 
 A course's level is the length of the longest prerequisite chain leading to it. Courses are drawn in columns by level (rows on a phone), and reordered within a column to reduce edge crossings. The same levels give the "stages" of courses that can be taken together.
 
+## How to use
+
+The five numbered tabs under the statistics are the whole user flow. The graph stays beside them and updates as you work.
+
+| Tab | What you do there |
+| --- | --- |
+| 1. Explore | Click a course to see its prerequisite chain and what it unlocks. Remove the course or one of its links. |
+| 2. Add courses | Add a course with any number of prerequisites, or link two existing courses. The full course list is below the graph. |
+| 3. Study order | Read the topological order by stage, or press **Start walkthrough** to watch Kahn's algorithm on the graph one step at a time. |
+| 4. Cycle check | See whether the graph is a DAG. If it is not, press a button to remove one link of the loop. |
+| 5. Learn | Definitions of the DMS concepts and the steps of Kahn's algorithm. |
+
+**Undo**, **Load Cycle Example** and **Reset Graph** are always in the header.
+
 ## Features
 
 - SVG graph with arrows; separate styles for courses with no prerequisites, intermediate, final-level and cyclic courses
-- Click a course to highlight its whole prerequisite chain and everything it unlocks
-- Add courses with multiple prerequisites; add or remove single prerequisite edges
-- Remove courses (connected edges are removed automatically), with Undo
+- Step-by-step walkthrough of Kahn's algorithm, showing the queue and the placed courses on the graph
 - Validation: empty name or code, duplicate code, self-prerequisite, duplicate edge, cycle-creating edge
-- Live statistics, topological order, cycle report and a step-by-step trace of Kahn's algorithm
+- Live statistics, topological order, cycle report and trace table
 - Cycle demonstration mode and one-click restore of the sample data
+- Responsive layout for laptop and phone screens
 
 ## Technology stack
 
@@ -124,13 +137,14 @@ Start each case from the sample data (press **Reset Graph**), except case 9.
 | 2 | Add "Machine Learning", CS402, prerequisites CS401 and MA201 | 9 courses, 11 edges, CS402 last in the order |
 | 3 | Add a course with an empty name | "Enter a course name." |
 | 4 | Add a course with code `cs101` | Rejected as a duplicate code |
-| 5 | Add edge CS101 to CS101 | "A course cannot be its own prerequisite." |
+| 5 | In **Add courses**, link CS101 to CS101 | "A course cannot be its own prerequisite." |
 | 6 | Add edge CS401 to CS101 | Rejected: cycle CS101 → CS201 → CS301 → CS401 → CS101 |
 | 7 | Remove CS301 | 7 courses, 6 edges. Order: CS101, MA201, CS201, CS202, CS401, CS302, CS303 |
 | 8 | Press **Load Cycle Example** | DAG: No, cycle A → B → C → A, empty initial queue, no topological order |
-| 9 | In the cycle example, select B and remove its prerequisite A | DAG: Yes. Order: B, C, A |
-| 10 | Press **Remove all** | 0 courses, 0 edges, DAG: Yes (trivially), empty-graph message |
+| 9 | In the cycle example, press **Remove A → B** on the Cycle check tab | DAG: Yes. Order: B, C, A |
+| 10 | On the **Add courses** tab, press **Remove all** | 0 courses, 0 edges, DAG: Yes (trivially), empty-graph message |
 | 11 | Press **Reset Graph** | The original 8 courses and 9 edges return |
+| 12 | On **Study order**, press **Start walkthrough**, then **Next step** | Queue starts as CS101, MA201. Step 1 takes CS101, and CS201 and CS202 join the queue |
 
 ## Conclusion
 
@@ -150,7 +164,7 @@ A course curriculum is naturally a directed graph. It can be completed if and on
 >
 > If I remove one edge of the loop, the graph becomes a DAG again and the order appears immediately.
 
-**Suggested demo:** show the graph, click CS301 to trace its chain, scroll to the Kahn trace, try adding the edge CS401 to CS101 (rejected), then load the cycle example.
+**Suggested demo:** (1) click CS301 to trace its chain, (2) try linking CS401 to CS101 and show that it is rejected, (3) step through the study order, (4) load the cycle example, then break the loop.
 
 ## Viva questions and answers
 

@@ -295,7 +295,7 @@
     const { level, backEdges } = computeLevels(graph);
     const size = vertical
       ? { w: 96, h: 74, layerGap: 50, gap: 8, pad: 10, waypoint: 8 }
-      : { w: 172, h: 62, layerGap: 66, gap: 48, pad: 20, waypoint: 10 };
+      : { w: 172, h: 62, layerGap: 66, gap: 32, pad: 18, waypoint: 10 };
     const mainSize = vertical ? size.h : size.w;
     const crossSize = vertical ? size.w : size.h;
 
@@ -458,11 +458,15 @@
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const NARROW_GRAPH = 600;
     const MAX_HISTORY = 20;
+    const NOTICE_MS = 6000;
+    const TABS = ['explore', 'edit', 'order', 'cycle', 'learn'];
 
     const state = {
       courses: cloneCourses(SAMPLE_COURSES),
       selected: null,
       history: [],
+      tab: 'explore',
+      step: null, // null = finished result; 0..n = walkthrough position
       vertical: false
     };
 
@@ -488,6 +492,8 @@
 
     const courseByCode = (code) => state.courses.find((c) => c.code === code);
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const button = (label, className, onclick) =>
+      el('button', { type: 'button', class: `button ${className}`.trim(), onclick }, label);
 
     /** Analyse the current graph once; every panel reads from this result. */
     function analyse() {
@@ -498,22 +504,39 @@
       return { graph, kahn, cycle, cyclic, indegree: computeIndegrees(graph) };
     }
 
+    /** Where Kahn's algorithm stands after `state.step` removals. */
+    function walkthrough({ kahn }) {
+      if (state.tab !== 'order' || state.step === null) return null;
+      const placed = kahn.order.slice(0, state.step);
+      return {
+        placed: new Set(placed),
+        current: state.step > 0 ? placed[placed.length - 1] : null,
+        queued: new Set(state.step > 0 ? kahn.trace[state.step - 1].queue : kahn.initialQueue)
+      };
+    }
+
     /* ---------- state changes ------------------------------------------ */
+
+    function applyCourses(courses) {
+      state.courses = courses;
+      state.step = null;
+      if (state.selected && !courseByCode(state.selected)) state.selected = null;
+      showError('course-error', '');
+      showError('link-error', '');
+      ['course-name', 'course-code', 'course-prereqs'].forEach((id) => $(id).removeAttribute('aria-invalid'));
+      render();
+    }
 
     function commit(nextCourses, message) {
       state.history.push(state.courses);
       if (state.history.length > MAX_HISTORY) state.history.shift();
-      state.courses = nextCourses;
-      if (state.selected && !courseByCode(state.selected)) state.selected = null;
-      render();
+      applyCourses(nextCourses);
       announce(message, true);
     }
 
     function undo() {
       if (!state.history.length) return;
-      state.courses = state.history.pop();
-      if (state.selected && !courseByCode(state.selected)) state.selected = null;
-      render();
+      applyCourses(state.history.pop());
       announce('Last change undone.', false);
     }
 
@@ -532,17 +555,57 @@
       commit(next, `Removed the edge ${from} → ${to}.`);
     }
 
-    function select(code) {
-      state.selected = state.selected === code ? null : code;
-      const analysis = analyse();
-      renderGraph(analysis);
-      renderInspector(analysis);
+    function loadDataset(courses, message) {
+      state.selected = null;
+      $('course-form').reset();
+      $('link-form').reset();
+      $('prereq-options').replaceChildren();
+      commit(cloneCourses(courses), message);
     }
 
+    /** Select a course (or clear with null) and show its details. */
+    function select(code) {
+      state.selected = code;
+      if (code && state.tab !== 'explore') showTab('explore');
+      else renderViews();
+      if (code && window.matchMedia('(max-width: 64rem)').matches) {
+        $('side').scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function showTab(tab) {
+      state.tab = TABS.includes(tab) ? tab : 'explore';
+      if (location.hash.slice(1) !== state.tab) location.hash = state.tab;
+
+      TABS.forEach((name) => {
+        const active = name === state.tab;
+        const control = $(`tab-${name}`);
+        control.setAttribute('aria-selected', String(active));
+        control.tabIndex = active ? 0 : -1;
+        $(`panel-${name}`).hidden = !active;
+      });
+      $('workspace').classList.toggle('is-learning', state.tab === 'learn');
+      $('workspace').dataset.tab = state.tab;
+      $('graph-card').hidden = state.tab === 'learn';
+      $('below-edit').hidden = state.tab !== 'edit';
+      $('below-order').hidden = state.tab !== 'order';
+      renderViews();
+
+      if ($('tabs').getBoundingClientRect().top < 0) $('tabs').scrollIntoView();
+    }
+
+    let noticeTimer = 0;
     function announce(message, canUndo) {
       $('notice-text').textContent = message;
-      $('undo-button').hidden = !canUndo;
+      $('notice-undo').hidden = !canUndo;
       $('notice').hidden = false;
+      holdNotice();
+      releaseNotice();
+    }
+    function holdNotice() { clearTimeout(noticeTimer); }
+    function releaseNotice() {
+      holdNotice();
+      noticeTimer = setTimeout(() => { $('notice').hidden = true; }, NOTICE_MS);
     }
 
     /* ---------- rendering ---------------------------------------------- */
@@ -551,13 +614,21 @@
       const analysis = analyse();
       renderStats(analysis);
       renderBanner(analysis);
-      renderGraph(analysis);
-      renderInspector(analysis);
       renderForms();
-      renderOrder(analysis);
-      renderStatus(analysis);
-      renderTrace(analysis);
       renderTable(analysis);
+      $('undo-button').disabled = state.history.length === 0;
+      renderViews(analysis);
+    }
+
+    /** Parts that also change with the selected course, tab or walkthrough. */
+    function renderViews(analysis = analyse()) {
+      renderGraph(analysis);
+      renderLegend(analysis);
+      renderInspector(analysis);
+      renderOrder(analysis);
+      renderWalkthrough(analysis);
+      renderTrace(analysis);
+      renderCycle(analysis);
     }
 
     function renderStats({ graph, kahn }) {
@@ -594,16 +665,20 @@
       host.replaceChildren();
       $('graph-empty').hidden = state.courses.length > 0;
       host.hidden = state.courses.length === 0;
-      if (!state.courses.length) return;
+      if (!state.courses.length || state.tab === 'learn') return;
 
       state.vertical = $('graph-area').clientWidth < NARROW_GRAPH;
       const layout = layoutGraph(state.courses, state.vertical);
-      const { graph, cyclic } = analysis;
+      const { graph, kahn, cyclic } = analysis;
 
-      // The selected vertex with everything before it and everything after it.
-      const before = state.selected ? reachable(graph, state.selected, 'inc') : new Set();
-      const after = state.selected ? reachable(graph, state.selected, 'out') : new Set();
-      const inFocus = (id) => !state.selected || id === state.selected || before.has(id) || after.has(id);
+      const walk = walkthrough(analysis);
+      const numbered = state.tab === 'order' && (walk || kahn.isDAG);
+      const position = new Map(kahn.order.map((id, i) => [id, i + 1]));
+
+      // Explore tab: the selected course, everything before it and after it.
+      const selected = state.tab === 'explore' ? state.selected : null;
+      const before = selected ? reachable(graph, selected, 'inc') : new Set();
+      const after = selected ? reachable(graph, selected, 'out') : new Set();
 
       const root = svg('svg', {
         viewBox: `0 0 ${layout.width} ${layout.height}`,
@@ -617,16 +692,17 @@
       const edgeLayer = svg('g');
       layout.routes.forEach(({ edge, d }) => {
         const onCycle = cyclic.has(edge.from) && cyclic.has(edge.to) && findPath(graph, edge.to, edge.from);
-        const upstream = (id) => id === state.selected || before.has(id);
-        const downstream = (id) => id === state.selected || after.has(id);
-        const traced = state.selected &&
+        const upstream = (id) => id === selected || before.has(id);
+        const downstream = (id) => id === selected || after.has(id);
+        const traced = selected &&
           ((upstream(edge.from) && upstream(edge.to)) || (downstream(edge.from) && downstream(edge.to)));
+        const current = walk && edge.from === walk.current;
 
         let kind = 'arrow';
         let className = 'edge';
         if (onCycle) { kind = 'arrow-cycle'; className += ' edge-cycle'; }
-        else if (traced) { kind = 'arrow-active'; className += ' edge-active'; }
-        if (state.selected && !traced) className += ' is-dimmed';
+        else if (traced || current) { kind = 'arrow-active'; className += ' edge-active'; }
+        if ((selected && !traced) || (walk && !current && !walk.placed.has(edge.from))) className += ' is-dimmed';
 
         edgeLayer.append(svg('path', { d, class: className, 'marker-end': `url(#${kind})` },
           svg('title', {}, `${edge.from} is a prerequisite of ${edge.to}`)));
@@ -636,10 +712,15 @@
       const maxChars = state.vertical ? 15 : 26;
       layout.nodes.forEach(({ id, x, y }) => {
         const course = courseByCode(id);
-        const middle = layout.nodeWidth / 2;
+        const { nodeWidth: width, nodeHeight: height } = layout;
         let className = `node node-${kindOf(id, analysis)}`;
-        if (id === state.selected) className += ' is-selected';
-        if (!inFocus(id)) className += ' is-dimmed';
+        if (id === selected) className += ' is-selected';
+        if (selected && id !== selected && !before.has(id) && !after.has(id)) className += ' is-dimmed';
+        if (walk) {
+          if (id === walk.current) className += ' is-selected';
+          else if (walk.queued.has(id)) className += ' is-queued';
+          else if (!walk.placed.has(id)) className += ' is-dimmed';
+        }
 
         const group = svg('g', {
           class: className,
@@ -647,20 +728,32 @@
           tabindex: '0',
           role: 'button',
           'data-code': id,
-          'aria-pressed': String(id === state.selected),
+          'aria-pressed': String(id === selected),
           'aria-label': `${id}, ${course.name}. Indegree ${graph.inc.get(id).length}.`
         },
         svg('title', {}, `${id}: ${course.name}`),
-        svg('rect', { width: layout.nodeWidth, height: layout.nodeHeight, rx: 10 }),
-        svg('text', { x: middle, y: 20, class: 'node-code' }, id));
+        svg('rect', { class: 'node-shadow', y: 4, width, height, rx: 12 }),
+        svg('rect', { class: 'node-box', width, height, rx: 12 }),
+        svg('text', { x: width / 2, y: 22, class: 'node-code' }, id));
 
         wrapName(course.name, maxChars, state.vertical ? 3 : 2).forEach((line, i) => {
-          group.append(svg('text', { x: middle, y: 37 + i * 13, class: 'node-name' }, line));
+          group.append(svg('text', { x: width / 2, y: 39 + i * 13, class: 'node-name' }, line));
         });
 
-        group.addEventListener('click', (event) => { event.stopPropagation(); select(id); });
+        if (numbered && position.has(id) && (!walk || walk.placed.has(id))) {
+          group.append(svg('g', { class: 'badge', transform: `translate(${width - 4} 4)` },
+            svg('circle', { r: 11 }), svg('text', { y: 4 }, String(position.get(id)))));
+        }
+
+        group.addEventListener('click', (event) => {
+          event.stopPropagation();
+          select(state.tab === 'explore' && state.selected === id ? null : id);
+        });
         group.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(id); }
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            select(state.tab === 'explore' && state.selected === id ? null : id);
+          }
         });
         root.append(group);
       });
@@ -673,42 +766,65 @@
       }
     }
 
-    function renderInspector({ graph, indegree }) {
+    function renderLegend(analysis) {
+      const walking = Boolean(walkthrough(analysis));
+      $('legend-kinds').hidden = walking;
+      $('legend-walk').hidden = !walking;
+      const hints = {
+        explore: 'Click any course to see what it needs and what it unlocks.',
+        edit: 'Your changes appear here straight away.',
+        order: walking ? 'Numbers show the courses already placed in the order.' : 'Numbers show one valid order for taking the courses.',
+        cycle: analysis.cycle ? 'The red arrows form a loop.' : 'No red arrows: nothing loops back.'
+      };
+      $('graph-hint').textContent = hints[state.tab] || '';
+    }
+
+    function renderInspector({ graph, indegree, cyclic }) {
       const panel = $('inspector');
-      panel.replaceChildren();
       const course = state.selected && courseByCode(state.selected);
+      panel.replaceChildren();
+      $('guide').hidden = Boolean(course);
+      if (!course) return;
 
-      if (!course) {
-        panel.append(el('p', { class: 'muted' },
-          state.courses.length
-            ? 'Select a course in the graph to trace its prerequisite chain and what it unlocks.'
-            : 'The graph is empty.'));
-        return;
-      }
-
-      const listed = (set) => graph.ids.filter((id) => set.has(id)).join(', ') || 'None';
+      const chips = (codes, empty) => {
+        const list = el('div', { class: 'chips' });
+        if (!codes.length) list.append(el('span', { class: 'muted' }, empty));
+        codes.forEach((code) => list.append(
+          el('button', { type: 'button', class: 'chip', title: courseByCode(code).name, onclick: () => select(code) }, code)));
+        return list;
+      };
+      const inOrder = (set) => graph.ids.filter((id) => set.has(id));
       const direct = graph.inc.get(course.code);
-      const directList = el('dd', { class: 'link-list' });
-      if (!direct.length) directList.append('None');
+      const kindNames = { source: 'No prerequisites', middle: 'Intermediate', final: 'Final level', cycle: 'In a cycle' };
+      const kind = kindOf(course.code, { graph, cyclic });
+
+      const directList = el('ul', { class: 'edge-list' });
       direct.forEach((from) => {
-        directList.append(el('button', {
-          type: 'button',
-          class: 'link-chip',
-          'aria-label': `Remove the edge ${from} to ${course.code}`,
-          onclick: () => removeLink(from, course.code)
-        }, from, el('span', { 'aria-hidden': 'true' }, '×')));
+        directList.append(el('li', {},
+          el('span', {}, el('strong', {}, from), ` ${courseByCode(from).name}`),
+          el('button', {
+            type: 'button',
+            class: 'button button-quiet button-small',
+            'aria-label': `Remove the edge ${from} to ${course.code}`,
+            onclick: () => removeLink(from, course.code)
+          }, 'Remove')));
       });
 
       panel.append(
-        el('div', { class: 'inspector-head' },
-          el('h3', {}, `${course.code}: ${course.name}`),
-          el('button', { type: 'button', class: 'button button-danger', onclick: () => removeCourse(course.code) },
-            'Remove course')),
-        el('dl', { class: 'inspector-facts' },
-          el('div', {}, el('dt', {}, 'Direct prerequisites (press to remove)'), directList),
-          el('div', {}, el('dt', {}, 'All prerequisites'), el('dd', {}, listed(reachable(graph, course.code, 'inc')))),
-          el('div', {}, el('dt', {}, 'Unlocks'), el('dd', {}, listed(reachable(graph, course.code, 'out')))),
-          el('div', {}, el('dt', {}, 'Indegree'), el('dd', {}, String(indegree.get(course.code))))));
+        el('div', { class: 'course-title' },
+          el('span', { class: `tag tag-${kind}` }, kindNames[kind]),
+          el('h2', {}, course.code),
+          el('p', {}, course.name),
+          el('p', { class: 'muted' }, `Indegree ${indegree.get(course.code)}`)),
+        el('h3', {}, 'Direct prerequisites'),
+        direct.length ? directList : el('p', { class: 'muted' }, 'None. You can start with this course.'),
+        el('h3', {}, 'Everything needed first'),
+        chips(inOrder(reachable(graph, course.code, 'inc')), 'Nothing'),
+        el('h3', {}, 'This course unlocks'),
+        chips(inOrder(reachable(graph, course.code, 'out')), 'Nothing'),
+        el('div', { class: 'button-row' },
+          button('Back to guide', '', () => select(null)),
+          button('Remove course', 'button-danger', () => removeCourse(course.code))));
     }
 
     function renderForms() {
@@ -727,11 +843,11 @@
       });
 
       ['link-from', 'link-to'].forEach((id) => {
-        const select = $(id);
-        const previous = select.value;
-        select.replaceChildren(el('option', { value: '' }, 'Choose a course'));
-        state.courses.forEach((c) => select.append(el('option', { value: c.code }, `${c.code}: ${c.name}`)));
-        select.value = courseByCode(previous) ? previous : '';
+        const menu = $(id);
+        const previous = menu.value;
+        menu.replaceChildren(el('option', { value: '' }, 'Choose a course'));
+        state.courses.forEach((c) => menu.append(el('option', { value: c.code }, `${c.code}: ${c.name}`)));
+        menu.value = courseByCode(previous) ? previous : '';
       });
     }
 
@@ -750,7 +866,8 @@
           el('p', {}, kahn.order.length
             ? `Kahn's algorithm placed ${kahn.order.length} of ${graph.ids.length} courses (${kahn.order.join(', ')}), then the queue ran empty.`
             : "Kahn's algorithm could not start: no course has indegree 0, so the queue is empty."),
-          el('p', {}, `Never placed: ${kahn.remaining.join(', ')}.`));
+          el('p', {}, `Never placed: ${kahn.remaining.join(', ')}.`),
+          button('Find and fix the cycle', 'button-primary', () => showTab('cycle')));
         return;
       }
 
@@ -774,42 +891,41 @@
 
       const satisfied = countSatisfiedEdges(graph, kahn.order);
       panel.append(
-        timeline,
         el('p', { class: 'verdict verdict-good' },
-          `Checked: ${satisfied} of ${plural(graph.edges.length, 'edge')} point forward in this order.`),
-        el('p', {},
-          'A course is placed only when its indegree reaches 0, which means all of its prerequisites are already placed. ' +
-          'Courses in the same stage do not depend on each other, so they can be taken together. Other valid orders may exist.'));
+          `Valid order: ${satisfied} of ${plural(graph.edges.length, 'edge')} point forward.`),
+        timeline,
+        el('p', { class: 'muted' },
+          'A course is placed only when its indegree reaches 0, so its prerequisites are already placed. ' +
+          'Courses in one stage can be taken together. Other valid orders may exist.'));
     }
 
-    function renderStatus({ graph, kahn, cycle, cyclic }) {
-      const panel = $('status');
-      panel.replaceChildren();
+    function renderWalkthrough({ graph, kahn }) {
+      const total = kahn.trace.length;
+      const step = state.step;
+      const text = $('walk-text');
 
-      if (!cycle) {
-        panel.append(
-          el('p', { class: 'verdict verdict-good' }, 'No cycle found. This graph is a DAG.'),
-          el('p', {}, graph.ids.length
-            ? 'Depth-first search never met a vertex that was still on its current path, so no course depends on itself.'
-            : 'An empty graph has no edges, so it is trivially acyclic.'));
-        return;
+      $('walk-back').disabled = step === null || step === 0;
+      $('walk-next').disabled = !graph.ids.length || step === total;
+      $('walk-next').textContent = step === null ? 'Start walkthrough' : 'Next step';
+      $('walk-end').hidden = step === null;
+      $('order').hidden = step !== null;
+
+      if (step === null) {
+        text.textContent = 'Watch the order being built, one course at a time.';
+      } else if (step === 0) {
+        text.textContent = `Start. Courses with indegree 0 enter the queue: ${kahn.initialQueue.join(', ') || 'none'}.`;
+      } else {
+        const { vertex, updates, queue } = kahn.trace[step - 1];
+        const lowered = updates.map((u) => `${u.vertex} drops to ${u.after}`).join(', ');
+        text.textContent = `Step ${step} of ${total}. Take ${vertex} from the queue. ` +
+          `${lowered ? `Indegree: ${lowered}.` : 'No other course depends on it.'} ` +
+          `Queue now: ${queue.join(', ') || 'empty'}.`;
       }
-
-      const members = graph.ids.filter((id) => cyclic.has(id));
-      const blocked = kahn.remaining.filter((id) => !cyclic.has(id));
-      const facts = el('dl', { class: 'status-facts' },
-        el('dt', {}, 'Cycle found by depth-first search'), el('dd', { class: 'cycle-path' }, cycle.join(' → ')),
-        el('dt', {}, 'Courses on a cycle'), el('dd', {}, members.join(', ')));
-      if (blocked.length) {
-        facts.append(el('dt', {}, 'Blocked behind a cycle'), el('dd', {}, blocked.join(', ')));
+      if (step !== null && step === total) {
+        text.textContent += kahn.isDAG
+          ? ' Every course is placed.'
+          : ` Stuck: ${kahn.remaining.join(', ')} never reach indegree 0.`;
       }
-
-      panel.append(
-        el('p', { class: 'verdict verdict-bad' }, 'Circular dependency. This graph is not a DAG.'),
-        facts,
-        el('p', {},
-          `${cycle[0]} must be completed before ${cycle[1]}, and following the arrows leads back to ${cycle[0]}. ` +
-          'So a course would have to be finished before it could be started. Remove one edge of the loop to fix it.'));
     }
 
     function renderTrace({ graph, kahn }) {
@@ -821,13 +937,54 @@
       body.replaceChildren();
       kahn.trace.forEach((step, i) => {
         const updates = step.updates.map((u) => `${u.vertex}: ${u.before} → ${u.after}`).join(', ');
-        body.append(el('tr', {},
+        body.append(el('tr', { class: state.step === i + 1 ? 'is-current' : '' },
           el('td', {}, String(i + 1)),
           el('td', {}, el('strong', {}, step.vertex)),
           el('td', {}, updates || 'None'),
           el('td', {}, step.queue.join(', ') || 'empty')));
       });
       $('trace-table').hidden = kahn.trace.length === 0;
+    }
+
+    function renderCycle({ graph, kahn, cycle, cyclic }) {
+      const panel = $('status');
+      panel.replaceChildren();
+
+      if (!cycle) {
+        panel.append(
+          el('p', { class: 'verdict verdict-good' }, 'No cycle found. This graph is a DAG.'),
+          el('p', {}, graph.ids.length
+            ? 'Depth-first search never met a course that was still on its current path, so no course depends on itself.'
+            : 'An empty graph has no edges, so it is trivially acyclic.'),
+          el('p', { class: 'muted' }, 'To see a broken curriculum, load three courses that require each other.'),
+          button('Load Cycle Example', 'button-primary', loadCycle));
+        return;
+      }
+
+      const members = graph.ids.filter((id) => cyclic.has(id));
+      const blocked = kahn.remaining.filter((id) => !cyclic.has(id));
+      const facts = el('dl', { class: 'facts' },
+        el('dt', {}, 'Cycle found by depth-first search'), el('dd', { class: 'cycle-path' }, cycle.join(' → ')),
+        el('dt', {}, 'Courses on a cycle'), el('dd', {}, members.join(', ')));
+      if (blocked.length) {
+        facts.append(el('dt', {}, 'Blocked behind a cycle'), el('dd', {}, blocked.join(', ')));
+      }
+
+      const fixes = el('div', { class: 'fix-list' });
+      cycle.slice(0, -1).forEach((from, i) => {
+        const to = cycle[i + 1];
+        fixes.append(button(`Remove ${from} → ${to}`, '', () => removeLink(from, to)));
+      });
+
+      panel.append(
+        el('p', { class: 'verdict verdict-bad' }, 'Circular dependency. This graph is not a DAG.'),
+        facts,
+        el('p', {},
+          `${cycle[0]} must be completed before ${cycle[1]}, and following the arrows leads back to ${cycle[0]}. ` +
+          'A course would have to be finished before it could be started.'),
+        el('h3', {}, 'Fix it: remove one link'),
+        fixes,
+        button('Restore sample dataset', 'button-primary', restoreSample));
     }
 
     function renderTable({ graph, indegree }) {
@@ -841,7 +998,7 @@
           el('td', { class: 'number' }, String(indegree.get(course.code))),
           el('td', { class: 'action' }, el('button', {
             type: 'button',
-            class: 'button button-quiet',
+            class: 'button button-quiet button-small',
             'aria-label': `Remove ${course.code}`,
             onclick: () => removeCourse(course.code)
           }, 'Remove'))));
@@ -858,14 +1015,10 @@
       box.hidden = !message;
     }
 
-    function clearCourseErrors() {
-      showError('course-error', '');
-      ['course-name', 'course-code', 'course-prereqs'].forEach((id) => $(id).removeAttribute('aria-invalid'));
-    }
-
     $('course-form').addEventListener('submit', (event) => {
       event.preventDefault();
-      clearCourseErrors();
+      showError('course-error', '');
+      ['course-name', 'course-code', 'course-prereqs'].forEach((id) => $(id).removeAttribute('aria-invalid'));
       const form = event.currentTarget;
       const result = validateNewCourse(state.courses, {
         name: $('course-name').value,
@@ -881,7 +1034,6 @@
       }
 
       form.reset();
-      form.querySelectorAll('input[name="prereq"]').forEach((box) => { box.checked = false; });
       state.selected = result.course.code;
       commit(cloneCourses(state.courses).concat(result.course),
         `Added ${result.course.code} with ${plural(result.course.prereqs.length, 'prerequisite')}.`);
@@ -897,37 +1049,70 @@
 
       const next = cloneCourses(state.courses);
       next.find((c) => c.code === to).prereqs.push(from);
+      event.currentTarget.reset();
       commit(next, `Added the edge ${from} → ${to}.`);
     });
 
-    function loadDataset(courses, message) {
-      state.selected = null;
-      clearCourseErrors();
-      showError('link-error', '');
-      $('course-form').reset();
-      commit(cloneCourses(courses), message);
+    function restoreSample() {
+      loadDataset(SAMPLE_COURSES, 'Sample dataset restored.');
     }
 
-    const restoreSample = () => loadDataset(SAMPLE_COURSES, 'Sample dataset restored.');
+    function loadCycle() {
+      loadDataset(CYCLE_COURSES, 'Cycle example loaded.');
+      showTab('cycle');
+    }
+
     $('reset-button').addEventListener('click', restoreSample);
     $('banner-restore').addEventListener('click', restoreSample);
     $('empty-restore').addEventListener('click', restoreSample);
-    $('cycle-button').addEventListener('click', () => loadDataset(CYCLE_COURSES, 'Cycle example loaded.'));
+    $('cycle-button').addEventListener('click', loadCycle);
     $('clear-button').addEventListener('click', () => loadDataset([], 'All courses removed.'));
     $('undo-button').addEventListener('click', undo);
-    $('dismiss-button').addEventListener('click', () => { $('notice').hidden = true; });
+    $('notice-undo').addEventListener('click', undo);
+    $('notice-close').addEventListener('click', () => { $('notice').hidden = true; });
+    $('notice').addEventListener('mouseenter', holdNotice);
+    $('notice').addEventListener('mouseleave', releaseNotice);
+    $('notice').addEventListener('focusin', holdNotice);
+    $('notice').addEventListener('focusout', releaseNotice);
 
-    $('graph-area').addEventListener('click', () => { if (state.selected) select(state.selected); });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && state.selected) select(state.selected);
+    $('walk-back').addEventListener('click', () => { state.step -= 1; renderViews(); });
+    $('walk-next').addEventListener('click', () => {
+      state.step = state.step === null ? 0 : state.step + 1;
+      renderViews();
+    });
+    $('walk-end').addEventListener('click', () => { state.step = null; renderViews(); });
+
+    document.querySelectorAll('[data-go]').forEach((control) => {
+      control.addEventListener('click', () => showTab(control.dataset.go));
     });
 
+    $('tabs').addEventListener('keydown', (event) => {
+      const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      const next = TABS[(TABS.indexOf(state.tab) + move + TABS.length) % TABS.length];
+      showTab(next);
+      $(`tab-${next}`).focus();
+    });
+
+    $('graph-area').addEventListener('click', () => {
+      if (state.tab === 'explore' && state.selected) select(null);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.selected) select(null);
+    });
+
+    window.addEventListener('hashchange', () => {
+      const tab = location.hash.slice(1);
+      if (tab !== state.tab && TABS.includes(tab)) showTab(tab);
+    });
     window.addEventListener('resize', () => {
       const vertical = $('graph-area').clientWidth < NARROW_GRAPH;
-      if (vertical !== state.vertical && state.courses.length) renderGraph(analyse());
+      if (state.tab !== 'learn' && vertical !== state.vertical) renderGraph(analyse());
     });
 
     render();
+    showTab(location.hash.slice(1) || 'explore');
   }
 
   const api = {

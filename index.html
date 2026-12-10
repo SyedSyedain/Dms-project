@@ -13,7 +13,7 @@
     <div class="container topbar-inner">
       <div class="brand">
         <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="7" class="logo-plate"/>
+          <rect width="32" height="32" rx="8" class="logo-plate"/>
           <path d="M9 9L23 16M9 23L23 16" class="logo-edge"/>
           <circle cx="9" cy="9" r="4" class="logo-node"/>
           <circle cx="9" cy="23" r="4" class="logo-node"/>
@@ -25,8 +25,9 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="button" id="cycle-button">Load Cycle Example</button>
-        <button type="button" class="button" id="reset-button">Reset Graph</button>
+        <button type="button" class="button button-onink" id="undo-button" disabled>Undo</button>
+        <button type="button" class="button button-onink" id="cycle-button">Load Cycle Example</button>
+        <button type="button" class="button button-light" id="reset-button">Reset Graph</button>
       </div>
     </div>
   </header>
@@ -36,18 +37,22 @@
 
     <dl class="stats">
       <div class="stat">
+        <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>
         <dt>Courses (vertices)</dt>
         <dd id="stat-vertices">0</dd>
       </div>
       <div class="stat">
+        <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
         <dt>Prerequisites (edges)</dt>
         <dd id="stat-edges">0</dd>
       </div>
       <div class="stat">
-        <dt>Courses with no prerequisites</dt>
+        <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4h12l-3 4 3 4H6"/></svg>
+        <dt>No prerequisites</dt>
         <dd id="stat-sources">0</dd>
       </div>
       <div class="stat" id="stat-dag-card">
+        <svg class="stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h6v6h8v6M16 15l3 3 3-3"/></svg>
         <dt>Is it a DAG?</dt>
         <dd id="stat-dag">Yes</dd>
         <dd class="stat-note" id="stat-order">Topological order exists</dd>
@@ -56,34 +61,70 @@
 
     <div class="banner" id="cycle-banner" role="alert" hidden>
       <p><strong>Circular dependency detected:</strong> <span id="cycle-banner-path"></span></p>
-      <button type="button" class="button" id="banner-restore">Restore sample dataset</button>
+      <div class="button-row">
+        <button type="button" class="button" data-go="cycle">Show me how to fix it</button>
+        <button type="button" class="button" id="banner-restore">Restore sample dataset</button>
+      </div>
     </div>
 
-    <div class="workspace">
-      <section class="panel graph-panel" aria-labelledby="graph-title">
-        <div class="panel-head">
-          <h2 id="graph-title">Dependency graph</h2>
-          <ul class="legend">
-            <li><span class="swatch swatch-source"></span>No prerequisites</li>
-            <li><span class="swatch swatch-middle"></span>Intermediate</li>
-            <li><span class="swatch swatch-final"></span>Final level</li>
-            <li><span class="swatch swatch-cycle"></span>In a cycle</li>
-          </ul>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="What do you want to do?">
+      <button type="button" role="tab" id="tab-explore" aria-controls="panel-explore" data-go="explore"><span class="step-number">1</span><span><strong>Explore</strong><small>Read the graph</small></span></button>
+      <button type="button" role="tab" id="tab-edit" aria-controls="panel-edit" data-go="edit"><span class="step-number">2</span><span><strong>Add courses</strong><small>Change the graph</small></span></button>
+      <button type="button" role="tab" id="tab-order" aria-controls="panel-order" data-go="order"><span class="step-number">3</span><span><strong>Study order</strong><small>Topological sort</small></span></button>
+      <button type="button" role="tab" id="tab-cycle" aria-controls="panel-cycle" data-go="cycle"><span class="step-number">4</span><span><strong>Cycle check</strong><small>Is it a DAG?</small></span></button>
+      <button type="button" role="tab" id="tab-learn" aria-controls="panel-learn" data-go="learn"><span class="step-number">5</span><span><strong>Learn</strong><small>DMS concepts</small></span></button>
+    </nav>
+
+    <div class="workspace" id="workspace">
+      <section class="card graph-card" id="graph-card" aria-labelledby="graph-title">
+        <div class="card-head">
+          <div>
+            <h2 id="graph-title">Dependency graph</h2>
+            <p class="muted" id="graph-hint"></p>
+          </div>
+          <p class="arrow-key">A → B: finish A before B</p>
         </div>
-        <p class="muted graph-key">An arrow A → B means course A must be completed before course B.</p>
         <div class="graph-area" id="graph-area">
           <div id="graph"></div>
           <div class="empty" id="graph-empty" hidden>
-            <p>No courses yet. Add one with the form, or bring back the sample.</p>
-            <button type="button" class="button button-primary" id="empty-restore">Restore sample dataset</button>
+            <p>No courses yet.</p>
+            <div class="button-row">
+              <button type="button" class="button button-primary" data-go="edit">Add a course</button>
+              <button type="button" class="button" id="empty-restore">Restore sample dataset</button>
+            </div>
           </div>
         </div>
-        <div class="inspector" id="inspector" aria-live="polite"></div>
+        <ul class="legend" id="legend-kinds">
+          <li><span class="swatch swatch-source"></span>No prerequisites</li>
+          <li><span class="swatch swatch-middle"></span>Intermediate</li>
+          <li><span class="swatch swatch-final"></span>Final level</li>
+          <li><span class="swatch swatch-cycle"></span>In a cycle</li>
+        </ul>
+        <ul class="legend" id="legend-walk" hidden>
+          <li><span class="swatch swatch-current"></span>Just taken</li>
+          <li><span class="swatch swatch-queued"></span>Waiting in the queue</li>
+          <li><span class="swatch swatch-faded"></span>Still has prerequisites</li>
+        </ul>
       </section>
 
-      <aside class="side">
-        <section class="panel" aria-labelledby="add-title">
-          <h2 id="add-title">Add a course</h2>
+      <div class="card side" id="side">
+        <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore">
+          <div id="inspector" aria-live="polite"></div>
+          <div id="guide">
+            <h2>Start here</h2>
+            <p>Each box is a course. An arrow points from a prerequisite to the course that needs it.</p>
+            <ol class="guide-list">
+              <li><span><strong>Click a box</strong> in the graph to see its prerequisites.</span></li>
+              <li><button type="button" class="guide-link" data-go="edit">Add or remove courses</button></li>
+              <li><button type="button" class="guide-link" data-go="order">Get the order to study them</button></li>
+              <li><button type="button" class="guide-link" data-go="cycle">Test for circular prerequisites</button></li>
+              <li><button type="button" class="guide-link" data-go="learn">Read the concepts behind it</button></li>
+            </ol>
+          </div>
+        </section>
+
+        <section id="panel-edit" role="tabpanel" aria-labelledby="tab-edit">
+          <h2>Add a course</h2>
           <form id="course-form" novalidate autocomplete="off">
             <label for="course-name">Course name</label>
             <input id="course-name" type="text" maxlength="60" placeholder="Machine Learning">
@@ -96,10 +137,8 @@
             <p class="form-error" id="course-error" role="alert" hidden></p>
             <button type="submit" class="button button-primary">Add course</button>
           </form>
-        </section>
 
-        <section class="panel" aria-labelledby="link-title">
-          <h2 id="link-title">Add a prerequisite</h2>
+          <h2 class="divided">Link two courses</h2>
           <form id="link-form" novalidate>
             <label for="link-from">Complete this first</label>
             <select id="link-from"></select>
@@ -109,37 +148,55 @@
             <button type="submit" class="button">Add edge</button>
           </form>
         </section>
-      </aside>
-    </div>
 
-    <div class="analysis">
-      <section class="panel" aria-labelledby="order-title">
-        <h2 id="order-title">Topological order</h2>
-        <div id="order" aria-live="polite"></div>
-      </section>
+        <section id="panel-order" role="tabpanel" aria-labelledby="tab-order">
+          <h2>Study order</h2>
+          <div class="walk">
+            <p id="walk-text" aria-live="polite"></p>
+            <div class="button-row">
+              <button type="button" class="button" id="walk-back">Back</button>
+              <button type="button" class="button button-primary" id="walk-next">Start walkthrough</button>
+              <button type="button" class="button" id="walk-end">Show full order</button>
+            </div>
+          </div>
+          <div id="order"></div>
+        </section>
 
-      <section class="panel" aria-labelledby="status-title">
-        <h2 id="status-title">DAG and cycle check</h2>
-        <div id="status" aria-live="polite"></div>
-      </section>
-    </div>
+        <section id="panel-cycle" role="tabpanel" aria-labelledby="tab-cycle">
+          <h2>Cycle check</h2>
+          <div id="status" aria-live="polite"></div>
+        </section>
 
-    <section class="panel" aria-labelledby="trace-title">
-      <h2 id="trace-title">Kahn's algorithm, step by step on this graph</h2>
-      <p id="trace-start"></p>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Kahn's algorithm trace">
-        <table id="trace-table">
-          <thead>
-            <tr><th scope="col">Step</th><th scope="col">Course taken from queue</th><th scope="col">Indegree updates</th><th scope="col">Queue afterwards</th></tr>
-          </thead>
-          <tbody id="trace-body"></tbody>
-        </table>
+        <section id="panel-learn" role="tabpanel" aria-labelledby="tab-learn">
+          <h2>Understanding the DMS Concepts</h2>
+          <dl class="concepts">
+            <div><dt>Vertex</dt><dd>A single point in a graph. Here each vertex is one course.</dd></div>
+            <div><dt>Directed edge</dt><dd>A one-way connection. The edge A → B says A is a prerequisite of B.</dd></div>
+            <div><dt>Directed acyclic graph (DAG)</dt><dd>A directed graph with no directed cycle: following arrows never brings you back to where you started.</dd></div>
+            <div><dt>Indegree</dt><dd>The number of edges coming into a vertex, which is the number of direct prerequisites of a course.</dd></div>
+            <div><dt>Topological sorting</dt><dd>A linear order of the vertices in which, for every edge A → B, A appears before B. It exists only for a DAG.</dd></div>
+            <div><dt>Cycle detection</dt><dd>Finding circular prerequisites. Depth-first search reports a cycle when an edge leads back to a vertex on the current path.</dd></div>
+            <div><dt>Graph traversal</dt><dd>Visiting vertices by following edges. Selecting a course runs a breadth-first search backwards and forwards from it.</dd></div>
+          </dl>
+          <h3>How Kahn's algorithm works</h3>
+          <ol class="kahn-steps">
+            <li>Count the indegree of every vertex.</li>
+            <li>Put every vertex with indegree 0 into a queue.</li>
+            <li>Take the front vertex from the queue and add it to the order.</li>
+            <li>For each of its outgoing edges, lower the neighbour's indegree by 1.</li>
+            <li>If a neighbour's indegree becomes 0, add it to the queue.</li>
+            <li>Repeat from step 3 until the queue is empty.</li>
+            <li>If the order holds every vertex, it is valid. If some are missing, the graph has a cycle.</li>
+          </ol>
+          <p>It visits each vertex and each edge once, so the running time is O(V + E).</p>
+          <button type="button" class="button button-primary" data-go="order">Watch it run on the graph</button>
+        </section>
       </div>
-    </section>
+    </div>
 
-    <section class="panel" aria-labelledby="courses-title">
-      <div class="panel-head">
-        <h2 id="courses-title">Manage courses</h2>
+    <section class="card below" id="below-edit" aria-labelledby="courses-title">
+      <div class="card-head">
+        <h2 id="courses-title">All courses</h2>
         <button type="button" class="button button-quiet" id="clear-button">Remove all</button>
       </div>
       <p class="muted" id="course-empty" hidden>No courses in the graph.</p>
@@ -153,53 +210,31 @@
       </div>
     </section>
 
-    <section class="concepts" aria-labelledby="concepts-title">
-      <h2 id="concepts-title">Understanding the DMS Concepts</h2>
-      <div class="concept-columns">
-        <dl>
-          <dt>Vertex</dt>
-          <dd>A single point in a graph. Here each vertex is one course.</dd>
-          <dt>Directed edge</dt>
-          <dd>A one-way connection. The edge A → B says A is a prerequisite of B.</dd>
-          <dt>Directed acyclic graph (DAG)</dt>
-          <dd>A directed graph with no directed cycle: following arrows never brings you back to where you started.</dd>
-          <dt>Indegree</dt>
-          <dd>The number of edges coming into a vertex, which is the number of direct prerequisites of a course.</dd>
-          <dt>Topological sorting</dt>
-          <dd>A linear order of the vertices in which, for every edge A → B, A appears before B. It exists only for a DAG.</dd>
-          <dt>Cycle detection</dt>
-          <dd>Finding circular prerequisites. Depth-first search reports a cycle when an edge leads back to a vertex on the current path.</dd>
-          <dt>Graph traversal</dt>
-          <dd>Visiting vertices by following edges. Selecting a course runs a breadth-first search backwards and forwards from it.</dd>
-        </dl>
-        <div>
-          <h3>How Kahn's algorithm works</h3>
-          <ol class="steps">
-            <li>Count the indegree of every vertex.</li>
-            <li>Put every vertex with indegree 0 into a queue.</li>
-            <li>Take the front vertex from the queue and add it to the order.</li>
-            <li>For each of its outgoing edges, lower the neighbour's indegree by 1.</li>
-            <li>If a neighbour's indegree becomes 0, add it to the queue.</li>
-            <li>Repeat from step 3 until the queue is empty.</li>
-            <li>If the order holds every vertex, it is valid. If some are missing, the graph has a cycle.</li>
-          </ol>
-          <p>It visits each vertex and each edge once, so the running time is O(V + E).</p>
-        </div>
+    <section class="card below" id="below-order" aria-labelledby="trace-title">
+      <h2 id="trace-title">Kahn's algorithm, step by step</h2>
+      <p id="trace-start"></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Kahn's algorithm trace">
+        <table id="trace-table">
+          <thead>
+            <tr><th scope="col">Step</th><th scope="col">Course taken from queue</th><th scope="col">Indegree updates</th><th scope="col">Queue afterwards</th></tr>
+          </thead>
+          <tbody id="trace-body"></tbody>
+        </table>
       </div>
     </section>
   </main>
-
-  <div class="notice" id="notice" role="status" hidden>
-    <span id="notice-text"></span>
-    <button type="button" class="button button-onink" id="undo-button">Undo</button>
-    <button type="button" class="button button-onink" id="dismiss-button">Dismiss</button>
-  </div>
 
   <footer class="footer">
     <div class="container">
       <p>A Discrete Mathematical Structures project built with HTML, CSS, JavaScript and SVG.</p>
     </div>
   </footer>
+
+  <div class="notice" id="notice" role="status" hidden>
+    <span id="notice-text"></span>
+    <button type="button" class="button button-onink button-small" id="notice-undo">Undo</button>
+    <button type="button" class="button button-onink button-small" id="notice-close" aria-label="Dismiss message">×</button>
+  </div>
 
   <script src="script.js"></script>
 </body>
